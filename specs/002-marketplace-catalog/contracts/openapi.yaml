@@ -1,0 +1,440 @@
+# Feature 002-marketplace-catalog — contract additions (merge into
+# ../../../../shared/contracts/openapi.yaml after plan approval; info.version 0.3.0 -> 0.4.0).
+# All endpoints are public (security: []), GET only, and use the shared Problem Details,
+# pagination (page/pageSize/meta) and Money conventions.
+openapi: 3.1.0
+info:
+  title: Rentivo API — 002 marketplace catalog
+  version: 0.4.0
+servers:
+  - url: http://localhost:4000/api/v1
+security: []
+tags:
+  - name: categories
+  - name: listings
+  - name: providers
+  - name: locations
+paths:
+  /categories:
+    get:
+      operationId: listCategories
+      tags: [categories]
+      summary: Active categories in display order, with subcategories, attributes and listing counts.
+      parameters:
+        - name: sort
+          in: query
+          schema: { type: string, enum: [order, popular], default: order }
+          description: "`popular` = most published listings first (landing page)."
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50 }
+      responses:
+        '200':
+          description: Categories (not paginated; small, cached 60 s).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Category' } }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /categories/{idOrSlug}:
+    get:
+      operationId: getCategory
+      tags: [categories]
+      parameters: [{ $ref: '#/components/parameters/IdOrSlug' }]
+      responses:
+        '200':
+          description: One active category with subcategories and attributes.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Category' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /listings:
+    get:
+      operationId: searchListings
+      tags: [listings]
+      summary: Search published listings with filters, sort, pagination and facets.
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 100 }, description: "Keyword (title, description, area, city, provider name)." }
+        - { name: category, in: query, schema: { type: string }, description: "Category slug." }
+        - { name: subcategory, in: query, schema: { type: string }, description: "Subcategory slug (requires category)." }
+        - { name: city, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: lat, in: query, schema: { type: number, minimum: -90, maximum: 90 }, description: "Required with lng, radiusKm or sort=distance." }
+        - { name: lng, in: query, schema: { type: number, minimum: -180, maximum: 180 } }
+        - { name: radiusKm, in: query, schema: { type: number, minimum: 0.5, maximum: 100, default: 10 }, description: "Requires lat and lng; without them → 422 INVALID_COMBINATION on radiusKm." }
+        - { name: unit, in: query, schema: { $ref: '#/components/schemas/PriceUnitFilter' } }
+        - { name: minPrice, in: query, schema: { type: integer, minimum: 0 }, description: "Whole pesos for the selected unit." }
+        - { name: maxPrice, in: query, schema: { type: integer, minimum: 0 }, description: "Whole pesos; must be >= minPrice." }
+        - name: attr
+          in: query
+          style: deepObject
+          explode: true
+          schema:
+            type: object
+            maxProperties: 20
+            additionalProperties: { type: string, maxLength: 200 }
+          description: >-
+            Category attribute filters (requires category), e.g. attr[transmission]=automatic,
+            attr[bodyType]=sedan,suv (any of), attr[seats]=5..7 (number range, either side
+            optional), attr[withDriver]=true. Unknown or non-filterable keys → 422 UNKNOWN_FIELD.
+        - { name: minRating, in: query, schema: { type: number, minimum: 0, maximum: 5 } }
+        - { name: verifiedOnly, in: query, schema: { type: boolean, default: false } }
+        - { name: availableNow, in: query, schema: { type: boolean, default: false } }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [relevance, distance, price, -price, -rating, -publishedAt] }
+          description: Default relevance with q, distance with lat/lng, otherwise -publishedAt.
+        - { $ref: '../../../../shared/contracts/openapi.yaml#/components/parameters/Page' }
+        - { $ref: '../../../../shared/contracts/openapi.yaml#/components/parameters/PageSize' }
+      responses:
+        '200':
+          description: One page of listing cards plus facets for the same filters.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta, facets]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/ListingCard' } }
+                  meta: { $ref: '../../../../shared/contracts/openapi.yaml#/components/schemas/PageMeta' }
+                  facets: { $ref: '#/components/schemas/SearchFacets' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /listings/featured:
+    get:
+      operationId: listFeaturedListings
+      tags: [listings]
+      parameters: [{ $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200': { $ref: '#/components/responses/ListingCardList' }
+  /listings/recommended:
+    get:
+      operationId: listRecommendedListings
+      tags: [listings]
+      summary: Available listings ranked by review-weighted rating.
+      parameters: [{ $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200': { $ref: '#/components/responses/ListingCardList' }
+  /listings/recent:
+    get:
+      operationId: listRecentListings
+      tags: [listings]
+      summary: Newest published listings first.
+      parameters: [{ $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200': { $ref: '#/components/responses/ListingCardList' }
+  /listings/{idOrSlug}:
+    get:
+      operationId: getListing
+      tags: [listings]
+      parameters: [{ $ref: '#/components/parameters/IdOrSlug' }]
+      responses:
+        '200':
+          description: Full public listing detail.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ListingDetail' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /listings/{idOrSlug}/similar:
+    get:
+      operationId: listSimilarListings
+      tags: [listings]
+      parameters:
+        - { $ref: '#/components/parameters/IdOrSlug' }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 8, default: 8 } }
+      responses:
+        '200': { $ref: '#/components/responses/ListingCardList' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /locations:
+    get:
+      operationId: listPopularLocations
+      tags: [locations]
+      summary: Cities with published listings, most listings first.
+      parameters: [{ $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200':
+          description: Popular locations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [city, listingCount]
+                      properties:
+                        city: { type: string, examples: [Cebu City] }
+                        listingCount: { type: integer }
+
+  /providers:
+    get:
+      operationId: listProviders
+      tags: [providers]
+      summary: Active providers with at least one published listing (landing page).
+      parameters:
+        - { name: verifiedOnly, in: query, schema: { type: boolean, default: true } }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Provider summaries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/ProviderProfile' } }
+  /providers/{idOrSlug}:
+    get:
+      operationId: getProvider
+      tags: [providers]
+      parameters: [{ $ref: '#/components/parameters/IdOrSlug' }]
+      responses:
+        '200':
+          description: Public provider profile.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ProviderProfile' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /providers/{idOrSlug}/listings:
+    get:
+      operationId: listProviderListings
+      tags: [providers]
+      parameters:
+        - { $ref: '#/components/parameters/IdOrSlug' }
+        - { $ref: '../../../../shared/contracts/openapi.yaml#/components/parameters/Page' }
+        - { $ref: '../../../../shared/contracts/openapi.yaml#/components/parameters/PageSize' }
+      responses:
+        '200':
+          description: The provider's published listings, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/ListingCard' } }
+                  meta: { $ref: '../../../../shared/contracts/openapi.yaml#/components/schemas/PageMeta' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  parameters:
+    IdOrSlug:
+      name: idOrSlug
+      in: path
+      required: true
+      schema: { type: string, maxLength: 140 }
+      description: UUID or slug.
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 24, default: 8 }
+  responses:
+    ListingCardList:
+      description: Listing cards (not paginated).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data: { type: array, items: { $ref: '#/components/schemas/ListingCard' } }
+    NotFound: { $ref: '../../../../shared/contracts/openapi.yaml#/components/responses/NotFound' }
+    ValidationError: { $ref: '../../../../shared/contracts/openapi.yaml#/components/responses/ValidationError' }
+  schemas:
+    Money: { $ref: '../../../../shared/contracts/openapi.yaml#/components/schemas/Money' }
+    PriceUnit:
+      type: string
+      enum: [HOUR, DAY, WEEK, MONTH]
+    PriceUnitFilter:
+      type: string
+      enum: [any, hour, day, week, month]
+      default: any
+    UnitPrice:
+      type: object
+      required: [unit, price]
+      properties:
+        unit: { $ref: '#/components/schemas/PriceUnit' }
+        price: { $ref: '#/components/schemas/Money' }
+    Image:
+      type: object
+      required: [url, alt]
+      properties:
+        url: { type: string, format: uri, examples: ['http://localhost:4000/media/demo/cars/toyota-vios.webp'] }
+        alt: { type: string }
+        width: { type: [integer, 'null'] }
+        height: { type: [integer, 'null'] }
+    GeoPoint:
+      type: object
+      description: Approximate position (rounded to ~110 m) — never the exact address.
+      required: [lat, lng]
+      properties:
+        lat: { type: number }
+        lng: { type: number }
+    AttributeOption:
+      type: object
+      required: [value, label]
+      properties:
+        value: { type: string }
+        label: { type: string }
+    CategoryAttribute:
+      type: object
+      required: [key, label, type, filterable, showOnCard]
+      properties:
+        key: { type: string, examples: [transmission] }
+        label: { type: string }
+        type: { type: string, enum: [SINGLE_SELECT, MULTI_SELECT, NUMBER, BOOLEAN, TEXT] }
+        options: { type: array, items: { $ref: '#/components/schemas/AttributeOption' } }
+        unit: { type: [string, 'null'] }
+        filterable: { type: boolean }
+        showOnCard: { type: boolean }
+    CategorySummary:
+      type: object
+      required: [id, slug, name, iconKey]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        iconKey: { type: string, description: Icon name the client maps to its icon set. }
+    Category:
+      allOf:
+        - $ref: '#/components/schemas/CategorySummary'
+        - type: object
+          required: [listingCount, subcategories, attributes]
+          properties:
+            description: { type: [string, 'null'] }
+            listingCount: { type: integer }
+            subcategories:
+              type: array
+              items:
+                allOf:
+                  - $ref: '#/components/schemas/CategorySummary'
+                  - type: object
+                    properties:
+                      listingCount: { type: integer }
+                      attributes: { type: array, items: { $ref: '#/components/schemas/CategoryAttribute' } }
+            attributes: { type: array, items: { $ref: '#/components/schemas/CategoryAttribute' } }
+    ProviderSummary:
+      type: object
+      required: [id, slug, displayName, type, verified]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        displayName: { type: string }
+        type: { type: string, enum: [INDIVIDUAL, BUSINESS] }
+        verified: { type: boolean }
+        avatarUrl: { type: [string, 'null'], format: uri }
+    ProviderProfile:
+      allOf:
+        - $ref: '#/components/schemas/ProviderSummary'
+        - type: object
+          required: [city, memberSince, listingCount, ratingAverage, reviewCount]
+          properties:
+            bio: { type: [string, 'null'] }
+            city: { type: string }
+            memberSince: { type: string, format: date }
+            responseTime: { type: [string, 'null'], examples: [within 1 hour] }
+            listingCount: { type: integer }
+            ratingAverage: { type: number, minimum: 0, maximum: 5 }
+            reviewCount: { type: integer }
+    ListingCard:
+      type: object
+      required: [id, slug, title, subtitle, category, image, price, rating, reviewCount, city, area, location, provider, badges]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        title: { type: string }
+        subtitle: { type: string, description: Card spec line built from attributes marked showOnCard. }
+        category: { $ref: '#/components/schemas/CategorySummary' }
+        image: { $ref: '#/components/schemas/Image' }
+        price:
+          allOf: [{ $ref: '#/components/schemas/UnitPrice' }]
+          description: Price for the searched unit (any → day, else hour, week, month).
+        rating: { type: number, minimum: 0, maximum: 5 }
+        reviewCount: { type: integer }
+        distanceMeters: { type: [integer, 'null'], description: Present when lat/lng were given. }
+        city: { type: string }
+        area: { type: string }
+        location: { $ref: '#/components/schemas/GeoPoint' }
+        provider: { $ref: '#/components/schemas/ProviderSummary' }
+        badges:
+          type: array
+          items: { type: string, enum: [FEATURED, LAST_UNIT, AVAILABLE_NOW] }
+    ListingDetail:
+      allOf:
+        - $ref: '#/components/schemas/ListingCard'
+        - type: object
+          required: [description, subcategory, images, prices, attributes, fees, policies, unitsAvailable, availableNow, publishedAt]
+          properties:
+            description: { type: string }
+            subcategory: { oneOf: [{ $ref: '#/components/schemas/CategorySummary' }, { type: 'null' }] }
+            images: { type: array, items: { $ref: '#/components/schemas/Image' }, minItems: 1 }
+            prices: { type: array, items: { $ref: '#/components/schemas/UnitPrice' }, minItems: 1 }
+            deposit: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+            attributes:
+              type: array
+              items:
+                type: object
+                required: [key, label, value, displayValue]
+                properties:
+                  key: { type: string }
+                  label: { type: string }
+                  value: { description: 'string | number | boolean | string[]' }
+                  displayValue: { type: string, examples: ['5 seats', 'Automatic'] }
+                  unit: { type: [string, 'null'] }
+            fees:
+              type: array
+              items:
+                type: object
+                required: [name, amount, chargeType]
+                properties:
+                  name: { type: string }
+                  amount: { $ref: '#/components/schemas/Money' }
+                  chargeType: { type: string, enum: [ONE_TIME, PER_UNIT] }
+            minDurationHours: { type: [integer, 'null'] }
+            maxDurationHours: { type: [integer, 'null'] }
+            policies: { type: array, items: { type: string } }
+            unitsAvailable: { type: integer }
+            availableNow: { type: boolean }
+            publishedAt: { type: string, format: date-time }
+            provider: { $ref: '#/components/schemas/ProviderProfile' }
+    SearchFacets:
+      type: object
+      required: [categories, price]
+      properties:
+        categories:
+          type: array
+          description: Counts per category for all filters except category.
+          items:
+            type: object
+            required: [slug, name, count]
+            properties:
+              slug: { type: string }
+              name: { type: string }
+              count: { type: integer }
+        price:
+          type: object
+          description: Histogram for the selected unit, all filters except the price range.
+          required: [unit, min, max, buckets]
+          properties:
+            unit: { $ref: '#/components/schemas/PriceUnit' }
+            min: { type: integer, description: Whole pesos (0 when no results). }
+            max: { type: integer }
+            buckets:
+              type: array
+              items:
+                type: object
+                required: [from, to, count]
+                properties:
+                  from: { type: integer }
+                  to: { type: integer }
+                  count: { type: integer }
+x-rentivo-error-codes:
+  # New field-level code (in addition to the global list of feature 001):
+  field: [INVALID_COMBINATION]   # e.g. attr without category, maxPrice < minPrice, sort=distance without lat/lng
+x-rentivo-static-files:
+  path: /media/{path}
+  description: >-
+    Public images (demo files under /media/demo/). Served by the API with
+    Cross-Origin-Resource-Policy: cross-origin and long cache headers. URLs in responses are
+    absolute, built from PUBLIC_BASE_URL.

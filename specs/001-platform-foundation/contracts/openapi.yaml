@@ -1,0 +1,111 @@
+# Feature 001-platform-foundation — contract additions.
+# To be merged into ../../../../shared/contracts/openapi.yaml after plan approval
+# (info.version 0.2.0 -> 0.3.0). Shared components already in the shared file
+# (ProblemDetails, FieldError, PageMeta, Money, parameters, responses) are referenced, not redefined.
+openapi: 3.1.0
+info:
+  title: Rentivo API — 001 platform foundation
+  version: 0.3.0
+servers:
+  - url: http://localhost:4000/api/v1
+paths:
+  /health/live:
+    get:
+      operationId: getLiveness
+      tags: [health]
+      summary: Liveness probe — the process can serve requests (no dependency checks).
+      security: []
+      responses:
+        '200':
+          description: Process is alive.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: ok }
+  /health/ready:
+    get:
+      operationId: getReadiness
+      tags: [health]
+      summary: Readiness probe — the API can serve traffic (database reachable, not shutting down).
+      security: []
+      responses:
+        '200':
+          description: Ready.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, checks]
+                properties:
+                  status: { type: string, const: ok }
+                  checks:
+                    type: object
+                    required: [database]
+                    properties:
+                      database: { type: string, enum: [up] }
+        '503':
+          description: Not ready (code SERVICE_UNAVAILABLE). `detail` names failing checks only.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+components:
+  headers:
+    XRequestId:
+      description: >-
+        Trace identifier for this request. A client-supplied X-Request-Id matching
+        ^[A-Za-z0-9._-]{1,128}$ is reused; otherwise a new UUID is generated. Equals
+        `traceId` in Problem Details bodies. Present on every response.
+      schema: { type: string }
+    RetryAfter:
+      description: Seconds until the client may retry (sent with 429).
+      schema: { type: integer, minimum: 0 }
+  responses:
+    MalformedRequest:
+      description: Body is not valid JSON (code MALFORMED_REQUEST).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetails' }
+    PayloadTooLarge:
+      description: Body exceeds the configured limit, default 1 MB (code PAYLOAD_TOO_LARGE).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetails' }
+    RateLimited:
+      description: Too many requests (code RATE_LIMITED).
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetails' }
+    ServiceUnavailable:
+      description: A required dependency is unavailable (code SERVICE_UNAVAILABLE).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetails' }
+    InternalError:
+      description: Unexpected error (code INTERNAL_ERROR). No internal details are exposed.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetails' }
+  schemas:
+    # Placeholder refs resolve against the shared file after merge.
+    ProblemDetails:
+      $ref: '../../../../shared/contracts/openapi.yaml#/components/schemas/ProblemDetails'
+x-rentivo-error-codes:
+  # Global codes introduced by this feature (added to api-conventions.md §6 on merge).
+  request: [MALFORMED_REQUEST, NOT_FOUND, PAYLOAD_TOO_LARGE, VALIDATION_ERROR, RATE_LIMITED,
+            SERVICE_UNAVAILABLE, INTERNAL_ERROR, UNAUTHORIZED, FORBIDDEN, CONFLICT,
+            METHOD_NOT_ALLOWED, UNSUPPORTED_MEDIA_TYPE]
+  field: [REQUIRED, INVALID_TYPE, INVALID_FORMAT, OUT_OF_RANGE, TOO_SHORT, TOO_LONG,
+          UNKNOWN_FIELD, INVALID_VALUE]
+x-rentivo-docs:
+  ui: /api/docs
+  json: /api/docs-json
+  enabled: SWAGGER_ENABLED (default true outside production, false in production)

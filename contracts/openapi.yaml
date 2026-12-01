@@ -1,0 +1,1668 @@
+# Rentivo shared API contract.
+# Cross-cutting components only. Feature endpoints are added here after each backend
+# feature plan (/speckit-plan) is approved. See README.md and api-conventions.md.
+openapi: 3.1.0
+info:
+  title: Rentivo API
+  version: 0.8.0
+  description: Contract between rentivo-backend (provider) and rentivo-frontend (consumer).
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local development
+security:
+  - bearerAuth: []
+paths:
+  /health/live:
+    get:
+      operationId: getLiveness
+      tags:
+        - health
+      summary: Liveness probe — the process can serve requests (no dependency checks).
+      security: []
+      responses:
+        '200':
+          description: Process is alive.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                properties:
+                  status:
+                    type: string
+                    const: ok
+  /health/ready:
+    get:
+      operationId: getReadiness
+      tags:
+        - health
+      summary: Readiness probe — the API can serve traffic (database reachable, not shutting down).
+      security: []
+      responses:
+        '200':
+          description: Ready.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - checks
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                  checks:
+                    type: object
+                    required:
+                      - database
+                    properties:
+                      database:
+                        type: string
+                        enum:
+                          - up
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /categories:
+    get:
+      operationId: listCategories
+      tags:
+        - categories
+      summary: Active categories in display order, with subcategories, attributes and listing counts.
+      parameters:
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum:
+              - order
+              - popular
+            default: order
+          description: '`popular` = most published listings first (landing page).'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+      responses:
+        '200':
+          description: Categories (not paginated; small, cached 60 s).
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Category'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /categories/{idOrSlug}:
+    get:
+      operationId: getCategory
+      tags:
+        - categories
+      parameters:
+        - $ref: '#/components/parameters/IdOrSlug'
+      responses:
+        '200':
+          description: One active category with subcategories and attributes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /listings:
+    get:
+      operationId: searchListings
+      tags:
+        - listings
+      summary: Search published listings with filters, sort, pagination and facets.
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 100
+          description: Keyword (title, description, area, city, provider name).
+        - name: category
+          in: query
+          schema:
+            type: string
+          description: Category slug.
+        - name: subcategory
+          in: query
+          schema:
+            type: string
+          description: Subcategory slug (requires category).
+        - name: city
+          in: query
+          schema:
+            type: string
+            maxLength: 80
+        - name: lat
+          in: query
+          schema:
+            type: number
+            minimum: -90
+            maximum: 90
+          description: Required with lng, radiusKm or sort=distance.
+        - name: lng
+          in: query
+          schema:
+            type: number
+            minimum: -180
+            maximum: 180
+        - name: radiusKm
+          in: query
+          schema:
+            type: number
+            minimum: 0.5
+            maximum: 100
+            default: 10
+          description: Requires lat and lng; without them → 422 INVALID_COMBINATION on radiusKm.
+        - name: unit
+          in: query
+          schema:
+            $ref: '#/components/schemas/PriceUnitFilter'
+        - name: minPrice
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+          description: Whole pesos for the selected unit.
+        - name: maxPrice
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+          description: Whole pesos; must be >= minPrice.
+        - name: attr
+          in: query
+          style: deepObject
+          explode: true
+          schema:
+            type: object
+            maxProperties: 20
+            additionalProperties:
+              type: string
+              maxLength: 200
+          description: >-
+            Category attribute filters (requires category), e.g. attr[transmission]=automatic,
+            attr[bodyType]=sedan,suv (any of), attr[seats]=5..7 (number range, either side optional),
+            attr[withDriver]=true. Unknown or non-filterable keys → 422 UNKNOWN_FIELD.
+        - name: minRating
+          in: query
+          schema:
+            type: number
+            minimum: 0
+            maximum: 5
+        - name: verifiedOnly
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: availableNow
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum:
+              - relevance
+              - distance
+              - price
+              - -price
+              - -rating
+              - -publishedAt
+          description: Default relevance with q, distance with lat/lng, otherwise -publishedAt.
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of listing cards plus facets for the same filters.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - meta
+                  - facets
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ListingCard'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                  facets:
+                    $ref: '#/components/schemas/SearchFacets'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /listings/featured:
+    get:
+      operationId: listFeaturedListings
+      tags:
+        - listings
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          $ref: '#/components/responses/ListingCardList'
+  /listings/recommended:
+    get:
+      operationId: listRecommendedListings
+      tags:
+        - listings
+      summary: Available listings ranked by review-weighted rating.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          $ref: '#/components/responses/ListingCardList'
+  /listings/recent:
+    get:
+      operationId: listRecentListings
+      tags:
+        - listings
+      summary: Newest published listings first.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          $ref: '#/components/responses/ListingCardList'
+  /listings/{idOrSlug}:
+    get:
+      operationId: getListing
+      tags:
+        - listings
+      parameters:
+        - $ref: '#/components/parameters/IdOrSlug'
+      responses:
+        '200':
+          description: Full public listing detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /listings/{idOrSlug}/similar:
+    get:
+      operationId: listSimilarListings
+      tags:
+        - listings
+      parameters:
+        - $ref: '#/components/parameters/IdOrSlug'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 8
+            default: 8
+      responses:
+        '200':
+          $ref: '#/components/responses/ListingCardList'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /locations:
+    get:
+      operationId: listPopularLocations
+      tags:
+        - locations
+      summary: Cities with published listings, most listings first.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Popular locations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - city
+                        - listingCount
+                      properties:
+                        city:
+                          type: string
+                          examples:
+                            - Cebu City
+                        listingCount:
+                          type: integer
+  /providers:
+    get:
+      operationId: listProviders
+      tags:
+        - providers
+      summary: Active providers with at least one published listing (landing page).
+      parameters:
+        - name: verifiedOnly
+          in: query
+          schema:
+            type: boolean
+            default: true
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Provider summaries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProviderProfile'
+  /providers/{idOrSlug}:
+    get:
+      operationId: getProvider
+      tags:
+        - providers
+      parameters:
+        - $ref: '#/components/parameters/IdOrSlug'
+      responses:
+        '200':
+          description: Public provider profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderProfile'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /providers/{idOrSlug}/listings:
+    get:
+      operationId: listProviderListings
+      tags:
+        - providers
+      parameters:
+        - $ref: '#/components/parameters/IdOrSlug'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: The provider's published listings, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - meta
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ListingCard'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /auth/register:
+    post:
+      operationId: register
+      tags:
+        - auth
+      summary: >-
+        Create an account and sign in. CUSTOMER (renter) is always granted; PROVIDER (owner) when chosen.
+        Affiliate applications are separate (POST /affiliates/applications).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Account created and signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '409':
+          description: The email is already registered (code EMAIL_ALREADY_REGISTERED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /auth/login:
+    post:
+      operationId: login
+      tags:
+        - auth
+      summary: Sign in with email and password. A wrong password and an unknown email get the same 401.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '401':
+          description: Wrong email or password (code INVALID_CREDENTIALS).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '403':
+          description: The account is suspended (code ACCOUNT_SUSPENDED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /auth/admin/login:
+    post:
+      operationId: adminLogin
+      tags:
+        - auth
+      summary: >-
+        Administrator sign-in. Only accounts with the ADMIN role can sign in here; any other account (or a wrong
+        password) gets the same 401 INVALID_CREDENTIALS.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Signed in as an administrator.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '401':
+          description: Wrong credentials or not an administrator (code INVALID_CREDENTIALS).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '403':
+          description: The account is suspended (code ACCOUNT_SUSPENDED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /auth/refresh:
+    post:
+      operationId: refreshSession
+      tags:
+        - auth
+      summary: >-
+        Exchange a refresh token for a new pair in the same session. Each refresh token works once; reusing a
+        spent one (outside a 30 s grace window for parallel requests) revokes the whole session.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '200':
+          description: New token pair.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '401':
+          description: Unknown, expired, revoked or reused refresh token (code INVALID_REFRESH_TOKEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/logout:
+    post:
+      operationId: logout
+      tags:
+        - auth
+      summary: Sign out the session the refresh token belongs to. Unknown tokens get the same 204.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '204':
+          description: Signed out.
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/me:
+    get:
+      operationId: getCurrentUser
+      tags:
+        - auth
+      summary: The signed-in user with roles and affiliate application status.
+      responses:
+        '200':
+          description: Current user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /affiliates/applications:
+    post:
+      operationId: applyAffiliate
+      tags:
+        - affiliates
+      summary: Apply to the affiliate program. The application stays PENDING until an admin reviews it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAffiliateApplicationRequest'
+      responses:
+        '201':
+          description: Application submitted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AffiliateApplication'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: The user has already applied (code AFFILIATE_APPLICATION_EXISTS).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /affiliates/applications/me:
+    get:
+      operationId: getMyAffiliateApplication
+      tags:
+        - affiliates
+      summary: The signed-in user's affiliate application.
+      responses:
+        '200':
+          description: The application.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AffiliateApplication'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The user has not applied (code AFFILIATE_APPLICATION_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+  /subscription-plans:
+    get:
+      operationId: listSubscriptionPlans
+      tags:
+        - subscriptions
+      summary: Partner plans on offer or announced, in display order — price, commission per completed booking and features.
+      security: []
+      responses:
+        '200':
+          description: Plans (not paginated; small, cached 60 s). Retired plans are left out.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SubscriptionPlan'
+  /partner-subscriptions/me:
+    get:
+      operationId: getMyPartnerSubscription
+      tags:
+        - subscriptions
+      summary: The signed-in owner's partner plan and agreement status (never the commission rate).
+      responses:
+        '200':
+          description: The owner's plan.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerSubscription'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The account is not on a partner plan (code PARTNER_SUBSCRIPTION_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+components:
+  headers:
+    XRequestId:
+      description: >-
+        Trace identifier for this request, present on every response. A client-supplied X-Request-Id matching
+        ^[A-Za-z0-9._-]{1,128}$ is reused; otherwise a UUID is generated. Equals `traceId` in Problem Details
+        bodies.
+      schema:
+        type: string
+    RetryAfter:
+      description: Seconds until the client may retry (sent with 429).
+      schema:
+        type: integer
+        minimum: 0
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Short-lived access token (see api-conventions.md §4).
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: rentivo_refresh
+      description: httpOnly refresh token cookie, used only by the token refresh endpoint.
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+    Role:
+      type: string
+      description: Platform role. A user may hold several at once (see api-conventions.md §5).
+      enum:
+        - CUSTOMER
+        - PROVIDER
+        - AFFILIATE
+        - ADMIN
+    AffiliateApplicationStatus:
+      type: string
+      enum:
+        - PENDING
+        - APPROVED
+        - REJECTED
+    PromotionalChannel:
+      type: string
+      enum:
+        - FACEBOOK
+        - INSTAGRAM
+        - TIKTOK
+        - YOUTUBE
+        - WEBSITE_OR_BLOG
+        - OTHER
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - email
+        - password
+        - fullName
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: At least 8 characters, with a letter and a number.
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 100
+        roles:
+          type: array
+          uniqueItems: true
+          description: CUSTOMER is always granted; include PROVIDER to list rentals as an owner.
+          items:
+            type: string
+            enum:
+              - CUSTOMER
+              - PROVIDER
+        planCode:
+          type: string
+          pattern: ^[a-z0-9-]{1,40}$
+          description: >-
+            Owners only (roles include PROVIDER): the partner plan to sign up for; it must be
+            AVAILABLE (422 PLAN_NOT_AVAILABLE otherwise). Defaults to the recommended open plan.
+            Sent without PROVIDER → 422 OWNERS_ONLY.
+          examples:
+            - professional
+        acceptPartnerTerms:
+          type: boolean
+          description: >-
+            Owners only, and required for them (422 REQUIRED unless true): the owner accepts that
+            Rentivo charges a commission on each completed booking and that the plan is governed by
+            a partner agreement (contract) that sets the rate. Sent without PROVIDER → 422 OWNERS_ONLY.
+    CreateAffiliateApplicationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - promotionalChannels
+      properties:
+        promotionalChannels:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/PromotionalChannel'
+        websiteUrl:
+          type: string
+          format: uri
+          maxLength: 500
+    AffiliateApplication:
+      type: object
+      required:
+        - id
+        - status
+        - promotionalChannels
+        - websiteUrl
+        - createdAt
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          $ref: '#/components/schemas/AffiliateApplicationStatus'
+        promotionalChannels:
+          type: array
+          items:
+            $ref: '#/components/schemas/PromotionalChannel'
+        websiteUrl:
+          type:
+            - string
+            - 'null'
+        createdAt:
+          type: string
+          format: date-time
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+    RefreshTokenRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - refreshToken
+      properties:
+        refreshToken:
+          type: string
+          maxLength: 200
+    AuthUser:
+      type: object
+      required:
+        - id
+        - email
+        - fullName
+        - roles
+        - affiliateStatus
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        email:
+          type: string
+        fullName:
+          type: string
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+        affiliateStatus:
+          description: Status of the affiliate application, or null when the user never applied.
+          oneOf:
+            - $ref: '#/components/schemas/AffiliateApplicationStatus'
+            - type: 'null'
+    AuthSession:
+      type: object
+      required:
+        - accessToken
+        - tokenType
+        - expiresIn
+        - refreshToken
+        - refreshExpiresIn
+        - user
+      properties:
+        accessToken:
+          type: string
+          description: Short-lived bearer token.
+        tokenType:
+          type: string
+          const: Bearer
+        expiresIn:
+          type: integer
+          description: Access token lifetime in seconds.
+        refreshToken:
+          type: string
+          description: >-
+            Opaque, single-use refresh token. A web client keeps it in an httpOnly cookie set by its own server;
+            never in JS-readable storage (api-conventions.md §4).
+        refreshExpiresIn:
+          type: integer
+          description: Refresh token lifetime in seconds.
+        user:
+          $ref: '#/components/schemas/AuthUser'
+    BusinessRole:
+      type: string
+      description: Role of a user inside one business (BusinessMember).
+      enum:
+        - BUSINESS_OWNER
+        - BUSINESS_MANAGER
+        - BUSINESS_STAFF
+    Money:
+      type: object
+      required:
+        - amount
+        - currency
+      properties:
+        amount:
+          type: string
+          pattern: ^-?\d{1,12}\.\d{2}$
+          description: Decimal string with exactly two fraction digits (NUMERIC(14,2)). Never a float.
+          examples:
+            - '1250.00'
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          default: PHP
+          description: ISO 4217 currency code.
+    BillingPeriod:
+      type: string
+      enum:
+        - MONTH
+    PlanAvailability:
+      type: string
+      enum:
+        - AVAILABLE
+        - COMING_SOON
+      description: AVAILABLE = partners can join it now; COMING_SOON = announced, not open yet.
+    PlanFeature:
+      type: object
+      required:
+        - key
+        - label
+      properties:
+        key:
+          type: string
+          description: Stable feature key (for feature-based access control).
+          examples:
+            - booking_requests
+        label:
+          type: string
+          examples:
+            - Receive booking requests
+    PlanCommission:
+      type: object
+      description: >-
+        How the plan's commission works. Rentivo charges a commission on each completed booking;
+        the rate is never published here: it is set out in each partner's signed agreement.
+      required:
+        - negotiated
+      properties:
+        negotiated:
+          type: boolean
+          description: True when the plan has no default rate and the rate is negotiated with each partner.
+    PartnerSubscription:
+      type: object
+      description: The signed-in owner's partner plan. The commission rate is in the signed partner agreement, not here.
+      required:
+        - plan
+        - status
+        - termsAcknowledgedAt
+        - agreementSignedAt
+      properties:
+        plan:
+          $ref: '#/components/schemas/SubscriptionPlan'
+        status:
+          type: string
+          enum:
+            - PENDING_AGREEMENT
+            - ACTIVE
+            - CANCELLED
+          description: PENDING_AGREEMENT = waiting for the signed partner agreement; ACTIVE = agreement signed, plan running.
+        termsAcknowledgedAt:
+          type: string
+          format: date-time
+          description: When the owner accepted the commission and partner agreement terms.
+        agreementSignedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+    SubscriptionPlan:
+      type: object
+      description: >-
+        A partner (owner/business) plan of the hybrid commission + subscription model. Pricing,
+        commission and features are configured data, not hard-coded.
+      required:
+        - code
+        - name
+        - tagline
+        - price
+        - billingPeriod
+        - commission
+        - includesPlanCode
+        - features
+        - status
+        - recommended
+      properties:
+        code:
+          type: string
+          examples:
+            - starter
+        name:
+          type: string
+          examples:
+            - Starter Partner
+        tagline:
+          type: string
+          examples:
+            - Best for launch
+        price:
+          description: Price per billing period; amount "0.00" = free; null = set in the partner agreement.
+          oneOf:
+            - $ref: '#/components/schemas/Money'
+            - type: 'null'
+        billingPeriod:
+          $ref: '#/components/schemas/BillingPeriod'
+        commission:
+          $ref: '#/components/schemas/PlanCommission'
+        includesPlanCode:
+          type:
+            - string
+            - 'null'
+          description: Code of the plan whose features this one also includes ("Everything in Starter").
+        features:
+          type: array
+          description: This plan's own features (not those of the included plan).
+          items:
+            $ref: '#/components/schemas/PlanFeature'
+        status:
+          $ref: '#/components/schemas/PlanAvailability'
+        recommended:
+          type: boolean
+    PageMeta:
+      type: object
+      required:
+        - page
+        - pageSize
+        - totalItems
+        - totalPages
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+    FieldError:
+      type: object
+      required:
+        - field
+        - code
+        - message
+      properties:
+        field:
+          type: string
+        code:
+          type: string
+        message:
+          type: string
+    ProblemDetails:
+      type: object
+      required:
+        - type
+        - title
+        - status
+        - code
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+          description: Stable machine-readable error code (UPPER_SNAKE_CASE).
+        traceId:
+          type: string
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'
+    PriceUnit:
+      type: string
+      enum:
+        - HOUR
+        - DAY
+        - WEEK
+        - MONTH
+    PriceUnitFilter:
+      type: string
+      enum:
+        - any
+        - hour
+        - day
+        - week
+        - month
+      default: any
+    UnitPrice:
+      type: object
+      required:
+        - unit
+        - price
+      properties:
+        unit:
+          $ref: '#/components/schemas/PriceUnit'
+        price:
+          $ref: '#/components/schemas/Money'
+    Image:
+      type: object
+      required:
+        - url
+        - alt
+      properties:
+        url:
+          type: string
+          format: uri
+          examples:
+            - http://localhost:4000/media/demo/cars/toyota-vios.webp
+        alt:
+          type: string
+        width:
+          type:
+            - integer
+            - 'null'
+        height:
+          type:
+            - integer
+            - 'null'
+    GeoPoint:
+      type: object
+      description: Approximate position (rounded to ~110 m) — never the exact address.
+      required:
+        - lat
+        - lng
+      properties:
+        lat:
+          type: number
+        lng:
+          type: number
+    AttributeOption:
+      type: object
+      required:
+        - value
+        - label
+      properties:
+        value:
+          type: string
+        label:
+          type: string
+    CategoryAttribute:
+      type: object
+      required:
+        - key
+        - label
+        - type
+        - filterable
+        - showOnCard
+      properties:
+        key:
+          type: string
+          examples:
+            - transmission
+        label:
+          type: string
+        type:
+          type: string
+          enum:
+            - SINGLE_SELECT
+            - MULTI_SELECT
+            - NUMBER
+            - BOOLEAN
+            - TEXT
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/AttributeOption'
+        unit:
+          type:
+            - string
+            - 'null'
+        filterable:
+          type: boolean
+        showOnCard:
+          type: boolean
+    CategorySummary:
+      type: object
+      required:
+        - id
+        - slug
+        - name
+        - iconKey
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        iconKey:
+          type: string
+          description: Icon name the client maps to its icon set.
+    Category:
+      allOf:
+        - $ref: '#/components/schemas/CategorySummary'
+        - type: object
+          required:
+            - listingCount
+            - subcategories
+            - attributes
+          properties:
+            description:
+              type:
+                - string
+                - 'null'
+            listingCount:
+              type: integer
+            subcategories:
+              type: array
+              items:
+                allOf:
+                  - $ref: '#/components/schemas/CategorySummary'
+                  - type: object
+                    properties:
+                      listingCount:
+                        type: integer
+                      attributes:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/CategoryAttribute'
+            attributes:
+              type: array
+              items:
+                $ref: '#/components/schemas/CategoryAttribute'
+    ProviderSummary:
+      type: object
+      required:
+        - id
+        - slug
+        - displayName
+        - type
+        - verified
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        displayName:
+          type: string
+        type:
+          type: string
+          enum:
+            - INDIVIDUAL
+            - BUSINESS
+        verified:
+          type: boolean
+        avatarUrl:
+          type:
+            - string
+            - 'null'
+          format: uri
+    ProviderProfile:
+      allOf:
+        - $ref: '#/components/schemas/ProviderSummary'
+        - type: object
+          required:
+            - city
+            - memberSince
+            - listingCount
+            - ratingAverage
+            - reviewCount
+          properties:
+            bio:
+              type:
+                - string
+                - 'null'
+            city:
+              type: string
+            memberSince:
+              type: string
+              format: date
+            responseTime:
+              type:
+                - string
+                - 'null'
+              examples:
+                - within 1 hour
+            listingCount:
+              type: integer
+            ratingAverage:
+              type: number
+              minimum: 0
+              maximum: 5
+            reviewCount:
+              type: integer
+    ListingCard:
+      type: object
+      required:
+        - id
+        - slug
+        - title
+        - subtitle
+        - category
+        - image
+        - price
+        - rating
+        - reviewCount
+        - city
+        - area
+        - location
+        - provider
+        - badges
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        title:
+          type: string
+        subtitle:
+          type: string
+          description: Card spec line built from attributes marked showOnCard.
+        category:
+          $ref: '#/components/schemas/CategorySummary'
+        image:
+          $ref: '#/components/schemas/Image'
+        price:
+          allOf:
+            - $ref: '#/components/schemas/UnitPrice'
+          description: Price for the searched unit (any → day, else hour, week, month).
+        rating:
+          type: number
+          minimum: 0
+          maximum: 5
+        reviewCount:
+          type: integer
+        distanceMeters:
+          type:
+            - integer
+            - 'null'
+          description: Present when lat/lng were given.
+        city:
+          type: string
+        area:
+          type: string
+        location:
+          $ref: '#/components/schemas/GeoPoint'
+        provider:
+          $ref: '#/components/schemas/ProviderSummary'
+        badges:
+          type: array
+          items:
+            type: string
+            enum:
+              - FEATURED
+              - LAST_UNIT
+              - AVAILABLE_NOW
+    ListingDetail:
+      allOf:
+        - $ref: '#/components/schemas/ListingCard'
+        - type: object
+          required:
+            - description
+            - subcategory
+            - images
+            - prices
+            - attributes
+            - fees
+            - policies
+            - unitsAvailable
+            - availableNow
+            - publishedAt
+          properties:
+            description:
+              type: string
+            subcategory:
+              oneOf:
+                - $ref: '#/components/schemas/CategorySummary'
+                - type: 'null'
+            images:
+              type: array
+              items:
+                $ref: '#/components/schemas/Image'
+              minItems: 1
+            prices:
+              type: array
+              items:
+                $ref: '#/components/schemas/UnitPrice'
+              minItems: 1
+            deposit:
+              oneOf:
+                - $ref: '#/components/schemas/Money'
+                - type: 'null'
+            attributes:
+              type: array
+              items:
+                type: object
+                required:
+                  - key
+                  - label
+                  - value
+                  - displayValue
+                properties:
+                  key:
+                    type: string
+                  label:
+                    type: string
+                  value:
+                    description: string | number | boolean | string[]
+                  displayValue:
+                    type: string
+                    examples:
+                      - 5 seats
+                      - Automatic
+                  unit:
+                    type:
+                      - string
+                      - 'null'
+            fees:
+              type: array
+              items:
+                type: object
+                required:
+                  - name
+                  - amount
+                  - chargeType
+                properties:
+                  name:
+                    type: string
+                  amount:
+                    $ref: '#/components/schemas/Money'
+                  chargeType:
+                    type: string
+                    enum:
+                      - ONE_TIME
+                      - PER_UNIT
+            minDurationHours:
+              type:
+                - integer
+                - 'null'
+            maxDurationHours:
+              type:
+                - integer
+                - 'null'
+            policies:
+              type: array
+              items:
+                type: string
+            unitsAvailable:
+              type: integer
+            availableNow:
+              type: boolean
+            publishedAt:
+              type: string
+              format: date-time
+            provider:
+              $ref: '#/components/schemas/ProviderProfile'
+    SearchFacets:
+      type: object
+      required:
+        - categories
+        - price
+      properties:
+        categories:
+          type: array
+          description: Counts per category for all filters except category.
+          items:
+            type: object
+            required:
+              - slug
+              - name
+              - count
+            properties:
+              slug:
+                type: string
+              name:
+                type: string
+              count:
+                type: integer
+        price:
+          type: object
+          description: Histogram for the selected unit, all filters except the price range.
+          required:
+            - unit
+            - min
+            - max
+            - buckets
+          properties:
+            unit:
+              $ref: '#/components/schemas/PriceUnit'
+            min:
+              type: integer
+              description: Whole pesos (0 when no results).
+            max:
+              type: integer
+            buckets:
+              type: array
+              items:
+                type: object
+                required:
+                  - from
+                  - to
+                  - count
+                properties:
+                  from:
+                    type: integer
+                  to:
+                    type: integer
+                  count:
+                    type: integer
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Sort:
+      name: sort
+      in: query
+      description: Field name, prefix with '-' for descending.
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      schema:
+        type: string
+    IdOrSlug:
+      name: idOrSlug
+      in: path
+      required: true
+      schema:
+        type: string
+        maxLength: 140
+      description: UUID or slug.
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 24
+        default: 8
+  responses:
+    Unauthorized:
+      description: Not authenticated or access token invalid/expired.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Forbidden:
+      description: Authenticated but not permitted.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    NotFound:
+      description: Resource not found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Conflict:
+      description: State conflict (e.g. dates already booked).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ValidationError:
+      description: Request failed validation; see errors[].
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    MalformedRequest:
+      description: Body is not valid JSON (code MALFORMED_REQUEST).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    PayloadTooLarge:
+      description: Body exceeds the configured limit, default 1 MB (code PAYLOAD_TOO_LARGE).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    RateLimited:
+      description: Too many requests (code RATE_LIMITED).
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ServiceUnavailable:
+      description: A required dependency is unavailable or the API is shutting down (code SERVICE_UNAVAILABLE).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    InternalError:
+      description: Unexpected error (code INTERNAL_ERROR). No internal details are exposed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ListingCardList:
+      description: Listing cards (not paginated).
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - data
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ListingCard'
+tags:
+  - name: categories
+  - name: listings
+  - name: providers
+  - name: locations
+x-rentivo-error-codes-002:
+  field:
+    - INVALID_COMBINATION
+x-rentivo-static-files-002:
+  path: /media/{path}
+  description: >-
+    Public images (demo files under /media/demo/). Served by the API with Cross-Origin-Resource-Policy:
+    cross-origin and long cache headers. URLs in responses are absolute, built from PUBLIC_BASE_URL.
