@@ -5,7 +5,7 @@ import { PaginationQueryDto } from '../pagination/pagination-query.dto.js';
 import { FieldErrorDto, ProblemDetailsDto } from './problem-details.dto.js';
 
 /** Version of the shared contract this API implements (../shared/contracts/openapi.yaml). */
-export const CONTRACT_VERSION = '0.8.0';
+export const CONTRACT_VERSION = '0.10.0';
 export const DOCS_PATH = 'api/docs';
 export const DOCS_JSON_PATH = 'api/docs-json';
 

@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Rentivo API
-  version: 0.8.0
+  version: 0.10.0
   description: Contract between rentivo-backend (provider) and rentivo-frontend (consumer).
 servers:
   - url: http://localhost:4000/api/v1
@@ -688,6 +688,399 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
+    post:
+      operationId: joinPartnerPlan
+      tags:
+        - subscriptions
+      summary: >-
+        Become a partner (owner dashboard): join an open plan and accept the commission and partner
+        agreement (contract) terms. The plan waits for the signed agreement (PENDING_AGREEMENT). Emails
+        the owner and the Rentivo team about the agreement.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JoinPartnerPlanRequest'
+      responses:
+        '201':
+          description: Joined.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerSubscription'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Not an owner account (code OWNER_ROLE_REQUIRED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: Already on a current (not cancelled) plan (code PARTNER_SUBSCRIPTION_EXISTS).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '422':
+          description: acceptPartnerTerms not true (REQUIRED) or the plan isn't open (PLAN_NOT_AVAILABLE).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+  /owner/profile:
+    get:
+      operationId: getOwnerProfile
+      tags:
+        - owner
+      summary: The signed-in owner's public profile.
+      responses:
+        '200':
+          description: The profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Not an owner account (code OWNER_ROLE_REQUIRED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '404':
+          description: No profile yet (code OWNER_PROFILE_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+    put:
+      operationId: upsertOwnerProfile
+      tags:
+        - owner
+      summary: Create (201) or update (200) the signed-in owner's public profile. The slug never changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertOwnerProfileRequest'
+      responses:
+        '200':
+          description: Profile updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerProfile'
+        '201':
+          description: Profile created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Not an owner account (OWNER_ROLE_REQUIRED) or the profile is suspended (OWNER_SUSPENDED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /owner/listings:
+    get:
+      operationId: listOwnerListings
+      tags:
+        - owner
+      summary: The signed-in owner's listings in every status, recently changed first (not paginated).
+      responses:
+        '200':
+          description: The owner's listings (empty before a profile exists).
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OwnerListing'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: createOwnerListing
+      tags:
+        - owner
+      summary: >-
+        Create a listing (details, pricing, rental rules) as a DRAFT or for Rentivo's review (PENDING_REVIEW).
+        Owners never publish directly.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OwnerListingInput'
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerListing'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Set up the owner profile first (code OWNER_PROFILE_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: Join a partner plan first (code PARTNER_PLAN_REQUIRED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '422':
+          description: >-
+            Invalid input; besides the usual field codes: UNKNOWN_CATEGORY (categorySlug), UNKNOWN_SUBCATEGORY
+            (subcategorySlug), INVALID_VALUE (attributes.<key>), REQUIRED (prices, when no price is set),
+            OUT_OF_RANGE (prices.<unit> of zero; maxDurationHours below minDurationHours).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+  /owner/listings/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getOwnerListing
+      tags:
+        - owner
+      summary: One of the signed-in owner's listings.
+      responses:
+        '200':
+          description: The listing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerListing'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Not one of this owner's listings (code LISTING_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+    put:
+      operationId: updateOwnerListing
+      tags:
+        - owner
+      summary: Replace a DRAFT or PENDING_REVIEW listing (fees and rules are replaced as a whole; the slug is kept).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OwnerListingInput'
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerListing'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Not one of this owner's listings (code LISTING_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: Published or archived listings are changed through support (code LISTING_NOT_EDITABLE).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      operationId: deleteOwnerListing
+      tags:
+        - owner
+      summary: Delete a DRAFT or PENDING_REVIEW listing.
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Not one of this owner's listings (code LISTING_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: Published listings can't be deleted here (code LISTING_NOT_EDITABLE).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+  /bookings/quote:
+    post:
+      operationId: quoteBooking
+      tags:
+        - bookings
+      summary: >-
+        Price a rental period for a listing (cheapest priced unit for the renter, whole units rounded up, plus fees)
+        and whether a unit is free then.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingPeriod'
+      responses:
+        '200':
+          description: The quote.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingQuote'
+        '404':
+          description: No publicly visible listing with that id or slug (code LISTING_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '422':
+          description: >-
+            Invalid period: start IN_THE_PAST or OUT_OF_RANGE (over a year ahead), end BEFORE_START,
+            DURATION_TOO_SHORT / DURATION_TOO_LONG (the listing's minimum and maximum rental).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+  /bookings:
+    post:
+      operationId: createBooking
+      tags:
+        - bookings
+      summary: >-
+        Request to book: the period, contact details, the answers to the category's booking fields and the payment
+        method. The booking holds the dates (REQUESTED) until the owner answers. Emails the renter and the owner.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingRequest'
+      responses:
+        '201':
+          description: Booking requested.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No publicly visible listing with that id or slug (code LISTING_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: >-
+            No unit is free for the whole period (LISTING_NOT_AVAILABLE), or the renter owns the listing
+            (OWN_LISTING).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '422':
+          description: >-
+            Invalid period (as for quoteBooking), contact, or booking details at details.<key>: REQUIRED,
+            UNKNOWN_FIELD, INVALID_TYPE, INVALID_VALUE, INVALID_FORMAT, OUT_OF_RANGE, TOO_LONG.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+  /bookings/me:
+    get:
+      operationId: listMyBookings
+      tags:
+        - bookings
+      summary: The signed-in renter's bookings, newest first (up to 100).
+      responses:
+        '200':
+          description: The bookings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Booking'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /bookings/me/{reference}:
+    parameters:
+      - name: reference
+        in: path
+        required: true
+        schema:
+          type: string
+          examples:
+            - RV-7K2M9QXA
+    get:
+      operationId: getMyBooking
+      tags:
+        - bookings
+      summary: One of the signed-in renter's bookings.
+      responses:
+        '200':
+          description: The booking.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Not one of this renter's bookings (code BOOKING_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
 components:
   headers:
     XRequestId:
@@ -774,17 +1167,34 @@ components:
           type: string
           pattern: ^[a-z0-9-]{1,40}$
           description: >-
-            Owners only (roles include PROVIDER): the partner plan to sign up for; it must be
-            AVAILABLE (422 PLAN_NOT_AVAILABLE otherwise). Defaults to the recommended open plan.
+            Owners only (roles include PROVIDER), optional: a partner plan to join at sign-up; needs
+            acceptPartnerTerms, and must be AVAILABLE (422 PLAN_NOT_AVAILABLE otherwise). Owners
+            usually sign up without a plan and join from the dashboard (POST /partner-subscriptions/me).
             Sent without PROVIDER → 422 OWNERS_ONLY.
           examples:
             - professional
         acceptPartnerTerms:
           type: boolean
           description: >-
-            Owners only, and required for them (422 REQUIRED unless true): the owner accepts that
-            Rentivo charges a commission on each completed booking and that the plan is governed by
-            a partner agreement (contract) that sets the rate. Sent without PROVIDER → 422 OWNERS_ONLY.
+            Owners only, optional: true when the owner accepts that Rentivo charges a commission on
+            each completed booking and that the plan is governed by a partner agreement (contract)
+            that sets the rate; it then joins planCode (or the recommended open plan). Must be true
+            when sent or when planCode is sent (422 REQUIRED). Sent without PROVIDER → 422 OWNERS_ONLY.
+    JoinPartnerPlanRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - acceptPartnerTerms
+      properties:
+        planCode:
+          type: string
+          pattern: ^[a-z0-9-]{1,40}$
+          description: An open (AVAILABLE) plan; omitted → the recommended open plan.
+        acceptPartnerTerms:
+          type: boolean
+          description: >-
+            Must be true: the owner accepts that Rentivo charges a commission on each completed booking
+            and that the plan is governed by a partner agreement (contract) setting the rate.
     CreateAffiliateApplicationRequest:
       type: object
       additionalProperties: false
@@ -1040,6 +1450,650 @@ components:
           $ref: '#/components/schemas/PlanAvailability'
         recommended:
           type: boolean
+    ProviderType:
+      type: string
+      enum:
+        - INDIVIDUAL
+        - BUSINESS
+    UpsertOwnerProfileRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - displayName
+        - city
+      properties:
+        type:
+          $ref: '#/components/schemas/ProviderType'
+        displayName:
+          type: string
+          minLength: 2
+          maxLength: 100
+          description: The name renters see on listings.
+        city:
+          type: string
+          minLength: 2
+          maxLength: 80
+        bio:
+          type:
+            - string
+            - 'null'
+          maxLength: 500
+    OwnerProfile:
+      type: object
+      required:
+        - id
+        - slug
+        - type
+        - displayName
+        - city
+        - bio
+        - verified
+        - memberSince
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        slug:
+          type: string
+          description: Public profile address /providers/{slug}.
+        type:
+          $ref: '#/components/schemas/ProviderType'
+        displayName:
+          type: string
+        city:
+          type: string
+        bio:
+          type:
+            - string
+            - 'null'
+        verified:
+          type: boolean
+        memberSince:
+          type: string
+          format: date
+    ListingStatus:
+      type: string
+      enum:
+        - DRAFT
+        - PENDING_REVIEW
+        - PUBLISHED
+        - ARCHIVED
+    AmountInput:
+      type: string
+      pattern: ^\d{1,9}(\.\d{1,2})?$
+      description: Peso amount as a decimal string, e.g. "1500" or "1499.50".
+    FeeChargeType:
+      type: string
+      enum:
+        - ONE_TIME
+        - PER_UNIT
+      description: ONE_TIME per booking, or PER_UNIT per hour/day/week/month booked.
+    OwnerListingInput:
+      type: object
+      additionalProperties: false
+      required:
+        - categorySlug
+        - title
+        - description
+        - attributes
+        - prices
+        - fees
+        - unitsAvailable
+        - city
+        - area
+        - latitude
+        - longitude
+        - policies
+        - submitForReview
+      properties:
+        categorySlug:
+          type: string
+          description: Top-level category slug.
+        subcategorySlug:
+          type:
+            - string
+            - 'null'
+          description: A subcategory of the category; omit or null for none.
+        title:
+          type: string
+          minLength: 5
+          maxLength: 120
+        description:
+          type: string
+          minLength: 20
+          maxLength: 4000
+        attributes:
+          type: object
+          additionalProperties: true
+          description: Category attribute values by key (string, number, boolean or string[]), checked against the category.
+        prices:
+          type: object
+          additionalProperties: false
+          description: At least one price, each above zero.
+          properties:
+            hour:
+              $ref: '#/components/schemas/AmountInput'
+            day:
+              $ref: '#/components/schemas/AmountInput'
+            week:
+              $ref: '#/components/schemas/AmountInput'
+            month:
+              $ref: '#/components/schemas/AmountInput'
+        deposit:
+          oneOf:
+            - $ref: '#/components/schemas/AmountInput'
+            - type: 'null'
+          description: Refundable security deposit; omit or null for none.
+        fees:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - name
+              - amount
+              - chargeType
+            properties:
+              name:
+                type: string
+                minLength: 2
+                maxLength: 60
+              amount:
+                $ref: '#/components/schemas/AmountInput'
+              chargeType:
+                $ref: '#/components/schemas/FeeChargeType'
+        minDurationHours:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
+          maximum: 8760
+        maxDurationHours:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
+          maximum: 8760
+        unitsAvailable:
+          type: integer
+          minimum: 1
+          maximum: 999
+        city:
+          type: string
+          minLength: 2
+          maxLength: 80
+        area:
+          type: string
+          minLength: 2
+          maxLength: 80
+          description: Barangay, district or landmark.
+        latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+          description: Exact pick-up point; public pages show it rounded.
+        longitude:
+          type: number
+          minimum: -180
+          maximum: 180
+        policies:
+          type: array
+          maxItems: 15
+          description: Rental rules, in order.
+          items:
+            type: string
+            minLength: 3
+            maxLength: 300
+        submitForReview:
+          type: boolean
+          description: true sends the listing for Rentivo's review (PENDING_REVIEW); false saves a DRAFT.
+    OwnerCategoryRef:
+      type: object
+      required:
+        - slug
+        - name
+      properties:
+        slug:
+          type: string
+        name:
+          type: string
+    NullableMoney:
+      oneOf:
+        - $ref: '#/components/schemas/Money'
+        - type: 'null'
+    OwnerListing:
+      type: object
+      required:
+        - id
+        - slug
+        - status
+        - editable
+        - title
+        - description
+        - category
+        - subcategory
+        - attributes
+        - prices
+        - deposit
+        - fees
+        - minDurationHours
+        - maxDurationHours
+        - unitsAvailable
+        - city
+        - area
+        - latitude
+        - longitude
+        - policies
+        - createdAt
+        - updatedAt
+        - publishedAt
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        slug:
+          type: string
+        status:
+          $ref: '#/components/schemas/ListingStatus'
+        editable:
+          type: boolean
+          description: The owner may still edit or delete it (DRAFT or PENDING_REVIEW).
+        title:
+          type: string
+        description:
+          type: string
+        category:
+          $ref: '#/components/schemas/OwnerCategoryRef'
+        subcategory:
+          oneOf:
+            - $ref: '#/components/schemas/OwnerCategoryRef'
+            - type: 'null'
+        attributes:
+          type: object
+          additionalProperties: true
+        prices:
+          type: object
+          required:
+            - hour
+            - day
+            - week
+            - month
+          properties:
+            hour:
+              $ref: '#/components/schemas/NullableMoney'
+            day:
+              $ref: '#/components/schemas/NullableMoney'
+            week:
+              $ref: '#/components/schemas/NullableMoney'
+            month:
+              $ref: '#/components/schemas/NullableMoney'
+        deposit:
+          $ref: '#/components/schemas/NullableMoney'
+        fees:
+          type: array
+          items:
+            type: object
+            required:
+              - name
+              - amount
+              - chargeType
+            properties:
+              name:
+                type: string
+              amount:
+                $ref: '#/components/schemas/Money'
+              chargeType:
+                $ref: '#/components/schemas/FeeChargeType'
+        minDurationHours:
+          type:
+            - integer
+            - 'null'
+        maxDurationHours:
+          type:
+            - integer
+            - 'null'
+        unitsAvailable:
+          type: integer
+        city:
+          type: string
+        area:
+          type: string
+        latitude:
+          type: number
+        longitude:
+          type: number
+        policies:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        publishedAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+    BookingFieldType:
+      type: string
+      enum:
+        - TEXT
+        - NUMBER
+        - SELECT
+        - BOOLEAN
+        - TIME
+      description: TIME is HH:MM (24-hour). NUMBER answers are whole numbers.
+    BookingField:
+      type: object
+      description: A question the renter answers when booking in this category (data-driven, per category).
+      required:
+        - key
+        - section
+        - label
+        - type
+        - required
+        - requiredWhen
+        - options
+        - min
+        - max
+        - placeholder
+        - help
+      properties:
+        key:
+          type: string
+          examples:
+            - driverAge
+        section:
+          type: string
+          description: Form section the field belongs to.
+          examples:
+            - Driver details
+        label:
+          type: string
+        type:
+          $ref: '#/components/schemas/BookingFieldType'
+        required:
+          type: boolean
+        requiredWhen:
+          description: Required only when another field has this value.
+          oneOf:
+            - type: object
+              required:
+                - key
+                - value
+              properties:
+                key:
+                  type: string
+                value:
+                  type:
+                    - string
+                    - boolean
+            - type: 'null'
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/AttributeOption'
+        min:
+          type:
+            - integer
+            - 'null'
+          description: NUMBER minimum.
+        max:
+          type:
+            - integer
+            - 'null'
+          description: NUMBER maximum, or TEXT length limit (default 200).
+        placeholder:
+          type:
+            - string
+            - 'null'
+        help:
+          type:
+            - string
+            - 'null'
+    BookingStatus:
+      type: string
+      enum:
+        - REQUESTED
+        - CONFIRMED
+        - DECLINED
+        - CANCELLED
+        - COMPLETED
+      description: REQUESTED and CONFIRMED hold the listing's dates.
+    PaymentMethod:
+      type: string
+      enum:
+        - PAY_AT_PICKUP
+      description: PAY_AT_PICKUP — paid to the owner at pick-up or check-in (no online payment yet).
+    PricingUnit:
+      type: string
+      enum:
+        - hour
+        - day
+        - week
+        - month
+    BookingPeriod:
+      type: object
+      additionalProperties: false
+      required:
+        - listing
+        - start
+        - end
+      properties:
+        listing:
+          type: string
+          description: Listing id or slug.
+        start:
+          type: string
+          format: date-time
+          description: ISO 8601 with offset, e.g. 2026-12-03T10:00:00+08:00. Not in the past; at most a year ahead.
+        end:
+          type: string
+          format: date-time
+          description: After start.
+    BookingContact:
+      type: object
+      additionalProperties: false
+      required:
+        - fullName
+        - phone
+        - email
+      properties:
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 100
+        phone:
+          type: string
+          pattern: ^\+?[0-9][0-9 ()-]{6,24}$
+          description: Mobile number with country code, e.g. +63 917 123 4567.
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Where the booking voucher is sent.
+    CreateBookingRequest:
+      allOf:
+        - $ref: '#/components/schemas/BookingPeriod'
+        - type: object
+          required:
+            - contact
+            - details
+            - paymentMethod
+          properties:
+            contact:
+              $ref: '#/components/schemas/BookingContact'
+            details:
+              type: object
+              additionalProperties: true
+              description: Answers to the category's bookingFields by key (string, whole number or boolean).
+            specialRequests:
+              type:
+                - string
+                - 'null'
+              maxLength: 500
+            paymentMethod:
+              $ref: '#/components/schemas/PaymentMethod'
+    BookingPrice:
+      type: object
+      required:
+        - unit
+        - unitCount
+        - unitPrice
+        - rental
+        - fees
+        - feesTotal
+        - total
+        - deposit
+      properties:
+        unit:
+          $ref: '#/components/schemas/PricingUnit'
+        unitCount:
+          type: integer
+          minimum: 1
+          description: Units charged, rounded up (a month is 30 days).
+        unitPrice:
+          $ref: '#/components/schemas/Money'
+        rental:
+          $ref: '#/components/schemas/Money'
+        fees:
+          type: array
+          items:
+            type: object
+            required:
+              - name
+              - chargeType
+              - amount
+            properties:
+              name:
+                type: string
+              chargeType:
+                $ref: '#/components/schemas/FeeChargeType'
+              amount:
+                $ref: '#/components/schemas/Money'
+        feesTotal:
+          $ref: '#/components/schemas/Money'
+        total:
+          $ref: '#/components/schemas/Money'
+          description: rental + feesTotal.
+        deposit:
+          $ref: '#/components/schemas/NullableMoney'
+          description: Refundable security deposit, paid separately (not in total).
+    BookingQuote:
+      type: object
+      required:
+        - start
+        - end
+        - durationHours
+        - available
+        - price
+      properties:
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+        durationHours:
+          type: integer
+        available:
+          type: boolean
+          description: A unit is free for the whole period.
+        price:
+          $ref: '#/components/schemas/BookingPrice'
+    Booking:
+      type: object
+      required:
+        - reference
+        - status
+        - listing
+        - providerName
+        - start
+        - end
+        - price
+        - contact
+        - details
+        - specialRequests
+        - paymentMethod
+        - createdAt
+      properties:
+        reference:
+          type: string
+          examples:
+            - RV-7K2M9QXA
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        listing:
+          type: object
+          required:
+            - slug
+            - title
+            - city
+            - area
+            - categorySlug
+            - categoryName
+            - imageUrl
+          properties:
+            slug:
+              type: string
+            title:
+              type: string
+            city:
+              type: string
+            area:
+              type: string
+            categorySlug:
+              type: string
+            categoryName:
+              type: string
+            imageUrl:
+              type:
+                - string
+                - 'null'
+              format: uri
+        providerName:
+          type: string
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+        price:
+          $ref: '#/components/schemas/BookingPrice'
+        contact:
+          $ref: '#/components/schemas/BookingContact'
+        details:
+          type: array
+          description: The booking answers, in form order, ready to display.
+          items:
+            type: object
+            required:
+              - key
+              - section
+              - label
+              - displayValue
+            properties:
+              key:
+                type: string
+              section:
+                type: string
+              label:
+                type: string
+              displayValue:
+                type: string
+        specialRequests:
+          type:
+            - string
+            - 'null'
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+        createdAt:
+          type: string
+          format: date-time
     PageMeta:
       type: object
       required:
@@ -1231,6 +2285,7 @@ components:
             - listingCount
             - subcategories
             - attributes
+            - bookingFields
           properties:
             description:
               type:
@@ -1255,6 +2310,11 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/CategoryAttribute'
+            bookingFields:
+              type: array
+              description: What a renter answers when booking in this category, in form order.
+              items:
+                $ref: '#/components/schemas/BookingField'
     ProviderSummary:
       type: object
       required:
@@ -1658,6 +2718,8 @@ tags:
   - name: listings
   - name: providers
   - name: locations
+  - name: owner
+  - name: bookings
 x-rentivo-error-codes-002:
   field:
     - INVALID_COMBINATION

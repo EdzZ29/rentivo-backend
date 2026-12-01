@@ -73,7 +73,7 @@ export class RegisterDto {
     maxLength: 40,
     example: 'professional',
     description:
-      'Owners only (roles include PROVIDER): the partner plan to sign up for. Must be open (AVAILABLE). Defaults to the recommended open plan.',
+      'Owners only (roles include PROVIDER), optional: the partner plan to join at sign-up (needs acceptPartnerTerms). Must be open (AVAILABLE). With acceptPartnerTerms alone, the recommended open plan.',
   })
   @optional()
   @IsString()
@@ -82,7 +82,7 @@ export class RegisterDto {
 
   @ApiPropertyOptional({
     description:
-      'Owners only, and required for them: true when the owner accepts that Rentivo charges a commission on each completed booking and that the plan is governed by a partner agreement (contract) setting the rate.',
+      'Owners only, optional: true when the owner accepts that Rentivo charges a commission on each completed booking and that the plan is governed by a partner agreement (contract) setting the rate. Required when planCode is sent. Owners who skip it join a plan later from the dashboard (POST /partner-subscriptions/me).',
   })
   @optional()
   @IsBoolean()

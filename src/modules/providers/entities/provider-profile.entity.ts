@@ -1,5 +1,6 @@
-import { Column, Entity, Index } from 'typeorm';
+import { Column, Entity, Index, JoinColumn, OneToOne } from 'typeorm';
 import { AppBaseEntity } from '../../../database/base.entity.js';
+import { User } from '../../auth/entities/user.entity.js';
 
 export enum ProviderType {
   INDIVIDUAL = 'INDIVIDUAL',
@@ -13,13 +14,21 @@ export enum ProviderStatus {
 
 /**
  * Public profile of an individual owner or a business (data-model.md `provider_profiles`).
- * Holds no contact data. The auth and business features link it to an account later.
+ * Holds no contact data. `userId` is the owner account that manages it (null for demo profiles).
  */
 @Entity('provider_profiles')
 @Index('provider_profiles_verified_status_idx', ['isVerified', 'status'])
 // GIN index created by the migration (TypeORM cannot declare GIN).
 @Index('provider_profiles_search_vector_idx', { synchronize: false })
 export class ProviderProfile extends AppBaseEntity {
+  /** The owner account that manages this profile (one profile per account). */
+  @Column({ type: 'uuid', nullable: true, unique: true })
+  userId: string | null;
+
+  @OneToOne(() => User, { onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'user_id' })
+  user?: User | null;
+
   @Column({ type: 'varchar', length: 100, unique: true })
   slug: string;
 

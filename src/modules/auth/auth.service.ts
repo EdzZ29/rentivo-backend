@@ -6,6 +6,7 @@ import type { FieldError } from '../../common/errors/problem-details.js';
 import { ValidationProblemException } from '../../common/errors/validation-problem.exception.js';
 import type { SubscriptionPlan } from '../subscriptions/entities/subscription-plan.entity.js';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service.js';
+import { PartnerAgreementNotifier } from '../subscriptions/partner-agreement.mail.js';
 import { AppConfig } from '../../config/app-config.js';
 import { durationToMs, signAccessToken } from './crypto/access-token.js';
 import { PasswordHasher } from './crypto/password-hasher.js';
@@ -54,6 +55,7 @@ export class AuthService {
     private readonly passwordHasher: PasswordHasher,
     private readonly config: AppConfig,
     private readonly subscriptions: SubscriptionsService,
+    private readonly agreementMail: PartnerAgreementNotifier,
   ) {
     this.accessTtlMs = durationToMs(config.jwt.expiresIn);
   }
@@ -105,12 +107,20 @@ export class AuthService {
       throw error;
     }
 
+    // The owner gets their partner-agreement email and the team inbox a contract request.
+    if (plan) {
+      this.agreementMail.newOwner(
+        { fullName: input.fullName, email: input.email },
+        plan,
+      );
+    }
+
     return this.startSession(await this.loadUser(userId), userAgent);
   }
 
   /**
-   * Owners must accept the commission and partner-agreement terms and get a partner plan;
-   * the plan fields are refused for renter-only sign-ups.
+   * An owner who chooses a plan at sign-up must accept the commission and partner-agreement
+   * terms; owners may also sign up without a plan. The plan fields are refused for renters.
    */
   private async ownerPlan(
     input: RegisterDto,
@@ -135,6 +145,10 @@ export class AuthService {
       if (errors.length > 0) throw new ValidationProblemException(errors);
       return null;
     }
+    // Owners usually sign up with the plain form and join a partner plan later, from the owner
+    // dashboard (POST /partner-subscriptions/me). Choosing a plan here is still possible.
+    if (input.planCode === undefined && input.acceptPartnerTerms === undefined)
+      return null;
     if (input.acceptPartnerTerms !== true) {
       throw new ValidationProblemException([
         {

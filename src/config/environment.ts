@@ -1,6 +1,7 @@
 import { plainToInstance, Transform, Type } from 'class-transformer';
 import {
   IsIn,
+  IsEmail,
   IsInt,
   IsNotEmpty,
   IsString,
@@ -171,6 +172,38 @@ export class EnvironmentVariables {
   @Max(30000)
   SHUTDOWN_GRACE_MS = 1000;
 
+  /** Outgoing email (Gmail SMTP for now). Without user and password, emails are only logged. */
+  @IsString()
+  @IsNotEmpty()
+  MAIL_SMTP_HOST = 'smtp.gmail.com';
+
+  /** 465 = TLS from the start; 587 = STARTTLS. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  MAIL_SMTP_PORT = 465;
+
+  /** The sending account, e.g. the Rentivo Gmail address. */
+  @optional()
+  @IsEmail()
+  MAIL_SMTP_USER?: string;
+
+  /** For Gmail: a 16-character App Password (Google Account → Security → App passwords). */
+  @optional()
+  @IsString()
+  @IsNotEmpty()
+  MAIL_SMTP_PASSWORD?: string;
+
+  @IsString()
+  @IsNotEmpty()
+  MAIL_FROM_NAME = 'Rentivo';
+
+  /** Inbox that receives partner-agreement requests and owner replies; defaults to MAIL_SMTP_USER. */
+  @optional()
+  @IsEmail()
+  MAIL_TEAM_ADDRESS?: string;
+
   @optional()
   @IsString()
   OBSERVE_APP_KEY?: string;
@@ -205,6 +238,15 @@ const crossFieldProblems = (env: EnvironmentVariables): string[] => {
         'CORS_ORIGINS: must be a comma-separated list of http(s) origins without *',
       );
     }
+  }
+
+  if (
+    (env.MAIL_SMTP_USER === undefined) !==
+    (env.MAIL_SMTP_PASSWORD === undefined)
+  ) {
+    problems.push(
+      'MAIL_SMTP_PASSWORD: set MAIL_SMTP_USER and MAIL_SMTP_PASSWORD together',
+    );
   }
 
   if (env.NODE_ENV === 'production') {

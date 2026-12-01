@@ -9,9 +9,14 @@ import { AuthModule } from './modules/auth/auth.module.js';
 import { CategoriesModule } from './modules/categories/categories.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { ListingsModule } from './modules/listings/listings.module.js';
+import { OwnerModule } from './modules/owner/owner.module.js';
+import { BookingsModule } from './modules/bookings/bookings.module.js';
 import { ProvidersModule } from './modules/providers/providers.module.js';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module.js';
 import { observeModule } from './observe.js';
+import { MailModule } from '@nestjs/mail';
+import { AppConfig } from './config/app-config.js';
+import { mailOptions } from './config/mail.options.js';
 
 @Module({
   imports: [
@@ -19,6 +24,10 @@ import { observeModule } from './observe.js';
     observeModule,
     AppConfigModule,
     DatabaseModule,
+    MailModule.forRootAsync({
+      inject: [AppConfig],
+      useFactory: mailOptions,
+    }),
     // Before RateLimitModule: the auth guard runs first (see AuthModule).
     AuthModule,
     RateLimitModule,
@@ -28,6 +37,8 @@ import { observeModule } from './observe.js';
     ListingsModule,
     AffiliatesModule,
     SubscriptionsModule,
+    OwnerModule,
+    BookingsModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: ProblemDetailsFilter }],
 })

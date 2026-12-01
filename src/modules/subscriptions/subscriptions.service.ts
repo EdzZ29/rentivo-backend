@@ -3,6 +3,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { type EntityManager, Not, Repository } from 'typeorm';
 import { ValidationProblemException } from '../../common/errors/validation-problem.exception.js';
 import { AppException } from '../../common/errors/app.exception.js';
+import { PlatformRole } from '../auth/entities/user-role.entity.js';
+import type { User } from '../auth/entities/user.entity.js';
 import type { PartnerSubscriptionDto } from './dto/partner-subscription.dto.js';
 import type { SubscriptionPlanDto } from './dto/subscription-plan.dto.js';
 import {
@@ -33,6 +35,17 @@ export function toPlanDto(plan: SubscriptionPlan): SubscriptionPlanDto {
     features: plan.features,
     status: plan.status === PlanStatus.AVAILABLE ? 'AVAILABLE' : 'COMING_SOON',
     recommended: plan.isRecommended,
+  };
+}
+
+export function toPartnerSubscriptionDto(
+  subscription: PartnerSubscription & { plan: SubscriptionPlan },
+): PartnerSubscriptionDto {
+  return {
+    plan: toPlanDto(subscription.plan),
+    status: subscription.status,
+    termsAcknowledgedAt: subscription.termsAcknowledgedAt.toISOString(),
+    agreementSignedAt: subscription.agreementSignedAt?.toISOString() ?? null,
   };
 }
 
@@ -73,12 +86,60 @@ export class SubscriptionsService {
         'This account is not on a partner plan.',
       );
     }
-    return {
-      plan: toPlanDto(subscription.plan),
-      status: subscription.status,
-      termsAcknowledgedAt: subscription.termsAcknowledgedAt.toISOString(),
-      agreementSignedAt: subscription.agreementSignedAt?.toISOString() ?? null,
-    };
+    return toPartnerSubscriptionDto(subscription);
+  }
+
+  /**
+   * The owner dashboard's partner form: joins an open plan after the owner accepts the commission
+   * and partner-agreement terms. The plan waits for the signed agreement (PENDING_AGREEMENT); a
+   * cancelled plan can be replaced, a current one can't (409).
+   */
+  async join(
+    user: User,
+    input: { planCode?: string; acceptPartnerTerms: boolean },
+  ): Promise<{ subscription: PartnerSubscriptionDto; plan: SubscriptionPlan }> {
+    if (!user.roles?.some((role) => role.role === PlatformRole.PROVIDER)) {
+      throw new AppException(
+        403,
+        'OWNER_ROLE_REQUIRED',
+        'Only owner accounts can join a partner plan.',
+      );
+    }
+    if (input.acceptPartnerTerms !== true) {
+      throw new ValidationProblemException([
+        {
+          field: 'acceptPartnerTerms',
+          code: 'REQUIRED',
+          message:
+            'Accept the commission and partner agreement terms to become a partner.',
+        },
+      ]);
+    }
+    const plan = await this.resolveSignupPlan(input.planCode);
+    const existing = await this.partnerSubscriptions.findOneBy({
+      userId: user.id,
+    });
+    if (existing && existing.status !== PartnerSubscriptionStatus.CANCELLED) {
+      throw new AppException(
+        409,
+        'PARTNER_SUBSCRIPTION_EXISTS',
+        'You are already on a partner plan. Contact Rentivo to change it.',
+      );
+    }
+    const saved = await this.partnerSubscriptions.save(
+      Object.assign(
+        existing ?? this.partnerSubscriptions.create({ userId: user.id }),
+        {
+          planId: plan.id,
+          plan,
+          status: PartnerSubscriptionStatus.PENDING_AGREEMENT,
+          termsAcknowledgedAt: new Date(),
+          agreedCommissionRate: null,
+          agreementSignedAt: null,
+        },
+      ),
+    );
+    return { subscription: toPartnerSubscriptionDto(saved), plan };
   }
 
   /**

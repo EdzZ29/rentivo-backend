@@ -3,7 +3,12 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { Listing } from '../listings/entities/listing.entity.js';
 import { applyPublicVisibility } from '../listings/listing-visibility.js';
-import type { CategoryAttributeDto, CategoryDto } from './dto/category.dto.js';
+import type {
+  BookingFieldDto,
+  CategoryAttributeDto,
+  CategoryDto,
+} from './dto/category.dto.js';
+import { CategoryBookingField } from './entities/category-booking-field.entity.js';
 import { CategoryAttribute } from './entities/category-attribute.entity.js';
 import { Category } from './entities/category.entity.js';
 
@@ -14,6 +19,7 @@ interface Snapshot {
   loadedAt: number;
   categories: Category[];
   attributes: CategoryAttribute[];
+  bookingFields: CategoryBookingField[];
 }
 
 /**
@@ -30,15 +36,23 @@ export class CategoriesService {
   async load(): Promise<Snapshot> {
     if (this.snapshot && Date.now() - this.snapshot.loadedAt < CACHE_MS)
       return this.snapshot;
-    const [categories, attributes] = await Promise.all([
+    const [categories, attributes, bookingFields] = await Promise.all([
       this.dataSource
         .getRepository(Category)
         .find({ order: { sortOrder: 'ASC', name: 'ASC' } }),
       this.dataSource
         .getRepository(CategoryAttribute)
         .find({ order: { sortOrder: 'ASC' } }),
+      this.dataSource
+        .getRepository(CategoryBookingField)
+        .find({ order: { sortOrder: 'ASC', key: 'ASC' } }),
     ]);
-    this.snapshot = { loadedAt: Date.now(), categories, attributes };
+    this.snapshot = {
+      loadedAt: Date.now(),
+      categories,
+      attributes,
+      bookingFields,
+    };
     return this.snapshot;
   }
 
@@ -66,6 +80,12 @@ export class CategoriesService {
         attribute.categoryId === categoryId ||
         (subcategoryId && attribute.categoryId === subcategoryId),
     );
+  }
+
+  /** What a renter answers when booking in this (top-level) category, in form order. */
+  async bookingFieldsFor(categoryId: string): Promise<CategoryBookingField[]> {
+    const { bookingFields } = await this.load();
+    return bookingFields.filter((field) => field.categoryId === categoryId);
   }
 
   /** Map categoryId → definitions, for mapping many listings at once. */
@@ -104,7 +124,7 @@ export class CategoriesService {
   }
 
   private async tree(): Promise<CategoryDto[]> {
-    const { categories, attributes } = await this.load();
+    const { categories, attributes, bookingFields } = await this.load();
     const counts = await this.visibleCounts();
     const attributesOf = (id: string) =>
       attributes
@@ -131,6 +151,9 @@ export class CategoriesService {
             attributes: attributesOf(child.id),
           })),
         attributes: attributesOf(category.id),
+        bookingFields: bookingFields
+          .filter((field) => field.categoryId === category.id)
+          .map(toBookingFieldDto),
       }));
   }
 
@@ -164,6 +187,20 @@ export class CategoriesService {
     return { byCategory, bySubcategory };
   }
 }
+
+const toBookingFieldDto = (field: CategoryBookingField): BookingFieldDto => ({
+  key: field.key,
+  section: field.section,
+  label: field.label,
+  type: field.type,
+  required: field.isRequired,
+  requiredWhen: field.requiredWhen,
+  options: field.options ?? [],
+  min: field.min,
+  max: field.max,
+  placeholder: field.placeholder,
+  help: field.help,
+});
 
 const toAttributeDto = (
   attribute: CategoryAttribute,

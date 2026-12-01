@@ -56,6 +56,18 @@ export class AppConfig {
   readonly log: { format: 'json' | 'pretty'; levels: LogLevel[] };
   /** Public media: absolute folder on disk and the public base URL (no trailing slash). */
   readonly media: { root: string; publicBaseUrl: string };
+  /**
+   * Outgoing email. `smtp` is null when no account is configured: emails are then logged, not
+   * sent. `teamAddress` receives partner-agreement requests (null when unknown).
+   */
+  readonly mail: {
+    smtp: { host: string; port: number; user: string; password: string } | null;
+    fromName: string;
+    fromAddress: string;
+    teamAddress: string | null;
+    /** Where links in emails point (FRONTEND_URL, no trailing slash). */
+    frontendUrl: string;
+  };
 
   constructor(env: EnvironmentVariables) {
     const isProduction = env.NODE_ENV === 'production';
@@ -96,6 +108,22 @@ export class AppConfig {
     this.media = {
       root: resolve(env.MEDIA_ROOT),
       publicBaseUrl: env.PUBLIC_BASE_URL.replace(/\/+$/, ''),
+    };
+    this.mail = {
+      smtp:
+        env.MAIL_SMTP_USER && env.MAIL_SMTP_PASSWORD
+          ? {
+              host: env.MAIL_SMTP_HOST,
+              port: env.MAIL_SMTP_PORT,
+              user: env.MAIL_SMTP_USER,
+              // Gmail shows App Passwords in groups of four; the spaces are not part of it.
+              password: env.MAIL_SMTP_PASSWORD.replace(/\s+/g, ''),
+            }
+          : null,
+      fromName: env.MAIL_FROM_NAME,
+      fromAddress: env.MAIL_SMTP_USER ?? 'no-reply@rentivo.local',
+      teamAddress: env.MAIL_TEAM_ADDRESS ?? env.MAIL_SMTP_USER ?? null,
+      frontendUrl: env.FRONTEND_URL.replace(/\/+$/, ''),
     };
     Object.freeze(this);
   }
